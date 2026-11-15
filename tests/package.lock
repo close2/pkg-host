@@ -1,4 +1,4 @@
-sdk: ^2.0.0-alpha.199.1
+sdk: ^2.0.0
 prefixes:
   host: pkg-host
   semver: github.com/toitware/toit-semver-1
