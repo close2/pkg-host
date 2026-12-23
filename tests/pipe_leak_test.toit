@@ -30,6 +30,9 @@ expect-no-leak [block]:
 main:
   // The test needs the '/proc' file system.
   if system.platform != system.PLATFORM-LINUX: return
+  // Older SDKs leak descriptors themselves if a program can't be started, and
+  // don't clean up children that nobody waits for.
+  if system.vm-sdk-version.starts-with "v2.0.0-alpha": return
 
   expect-no-leak: expect-throws: pipe.to "no-such-program" "arg"
   expect-no-leak: expect-throws: pipe.from "no-such-program" "arg"
