@@ -18,10 +18,21 @@ open-descriptors -> int:
   stream.close
   return result
 
-expect-no-leak [block]:
+/**
+Returns the number of descriptors that are lost for 5 programs that can't be started.
+
+Some SDK versions lose a descriptor for each of them. That isn't related
+  to the pipes of this package.
+*/
+descriptors-lost-by-sdk -> int:
+  before := open-descriptors
+  5.repeat: expect-throws: pipe.run-program "no-such-program" "arg"
+  return open-descriptors - before
+
+expect-no-leak --lost-by-sdk/int=0 [block]:
   // The first call may open descriptors that stay open.
   block.call
-  before := open-descriptors
+  before := open-descriptors + lost-by-sdk
   5.repeat: block.call
   // The system may close a descriptor with a small delay.
   with-timeout --ms=5_000:
@@ -31,9 +42,12 @@ main:
   // The test needs the '/proc' file system.
   if system.platform != system.PLATFORM-LINUX: return
 
-  expect-no-leak: expect-throws: pipe.to "no-such-program" "arg"
-  expect-no-leak: expect-throws: pipe.from "no-such-program" "arg"
-  expect-no-leak: expect-throws: pipe.backticks "no-such-program" "arg"
+  // The first call may open descriptors that stay open.
+  descriptors-lost-by-sdk
+  lost-by-sdk := descriptors-lost-by-sdk
+  expect-no-leak --lost-by-sdk=lost-by-sdk: expect-throws: pipe.to "no-such-program" "arg"
+  expect-no-leak --lost-by-sdk=lost-by-sdk: expect-throws: pipe.from "no-such-program" "arg"
+  expect-no-leak --lost-by-sdk=lost-by-sdk: expect-throws: pipe.backticks "no-such-program" "arg"
   expect-no-leak: expect-throws: pipe.backticks "printf" "\\377"  // Not valid UTF-8.
   expect-no-leak: expect-throws: pipe.backticks "false" "arg"
   expect-no-leak: expect-equals "x" (pipe.backticks "printf" "x")
