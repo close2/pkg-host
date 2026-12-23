@@ -57,11 +57,13 @@ main:
     script := "echo \$\$ > '$pid-path'; exec sleep 0.3"
     expect-no-leak:
       expect-throws: with-timeout --ms=100: pipe.backticks "sh" "-c" script
-    // The child must not stay around as a zombie.
-    pid := (file.read-contents pid-path).to-string.trim
-    expect (file.is-directory "/proc/$pid")
-    with-timeout --ms=10_000:
-      while file.is-directory "/proc/$pid": sleep --ms=20
+    // The child must not stay around as a zombie. SDKs before v2.0.0 don't clean up
+    // children that nobody waits for.
+    if not system.vm-sdk-version.starts-with "v2.0.0-alpha":
+      pid := (file.read-contents pid-path).to-string.trim
+      expect (file.is-directory "/proc/$pid")
+      with-timeout --ms=10_000:
+        while file.is-directory "/proc/$pid": sleep --ms=20
 
 expect-throws [block]:
   expect-not-null (catch block)
