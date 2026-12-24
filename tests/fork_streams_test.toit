@@ -16,6 +16,7 @@ main:
   tmp-dir := directory.mkdtemp "/tmp/fork-streams-test-"
   try:
     test-files tmp-dir
+    test-used-streams tmp-dir
   finally:
     directory.rmdir --recursive tmp-dir
   test-standard-streams
@@ -45,13 +46,9 @@ test-files tmp-dir/string:
   output := file.Stream.for-write "$tmp-dir/out"
   // The files stay open if the program can't be started.
   expect-not-null (catch: pipe.fork "/no-such-program" ["x"] --stdin=input --stdout=output)
-  // The same stream can be used more than once.
-  process := pipe.fork "sh" ["sh", "-c", "cat; echo error >&2"]
-      --stdin=input
-      --stdout=output
-      --stderr=output
+  process := pipe.fork "cat" ["cat"] --stdin=input --stdout=output
   process.wait
-  expect-equals "contenterror\n" (file.read-contents "$tmp-dir/out").to-string
+  expect-equals "content" (file.read-contents "$tmp-dir/out").to-string
 
   // The files were closed when the program started. Closing them again must
   // not close a file that has got the same descriptor in the meantime.
@@ -61,6 +58,33 @@ test-files tmp-dir/string:
   others.do:
     expect-equals "content" it.in.read-all.to-string
     it.close
+
+/**
+Tests that a stream can't be given to a second subprocess.
+Its descriptor was closed, and the number might already be used for something else.
+*/
+test-used-streams tmp-dir/string:
+  from-child := pipe.Stream --child-to-parent
+  (pipe.fork "echo" ["echo", "first"] --stdout=from-child).wait
+  other := file.Stream.for-write "$tmp-dir/other"
+  expect-throw "ALREADY_CLOSED": pipe.fork "echo" ["echo", "second"] --stdout=from-child
+  expect-throw "ALREADY_CLOSED": pipe.fork "true" ["true"] --file-descriptor-3=from-child
+  other.out.write "other"
+  other.close
+  expect-equals "other" (file.read-contents "$tmp-dir/other").to-string
+  expect-equals "first\n" from-child.in.read-all.to-string
+  from-child.close
+
+  // The same is true for the pipes that 'fork' creates.
+  process := pipe.fork "echo" ["echo", "x"] --create-stdout
+  expect-throw "ALREADY_CLOSED": pipe.fork "cat" ["cat"] --stdin=process.stdout
+  expect-equals "x\n" process.stdout.in.read-all.to-string
+  process.stdout.close
+  process.wait
+
+  closed := file.Stream.for-read "$tmp-dir/other"
+  closed.close
+  expect-throw "ALREADY_CLOSED": pipe.fork "cat" ["cat"] --stdin=closed
 
 test-standard-streams:
   process := pipe.fork "true" ["true"] --stdin=pipe.stdin --stdout=pipe.stdout --stderr=pipe.stderr
