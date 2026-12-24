@@ -473,6 +473,10 @@ Attaches the given $stdin, $stdout, $stderr streams to the corresponding
   streams of the child process. If a stream is null, then it is inherited.
   Use $(Stream.constructor --parent-to-child) or $(Stream.constructor --child-to-parent)
   to create a fresh pipe.
+The child process takes over the given streams. Files are closed in this process
+  when the program has started. For pipes, this process keeps its own end.
+The standard streams of this process can only be used for the same stream of the
+  child process.
 Alternatively, a pipe can be created using the $create-stdin,
   $create-stdout, and $create-stderr flags. In this case use $Process.stdin,
   $Process.stdout, and $Process.stderr to access the streams.
@@ -538,6 +542,10 @@ fork_ use-path stdin stdout stderr command arguments -> List
     throw "INVALID_ARGUMENT"
   if sdk-system.platform == sdk-system.PLATFORM-WINDOWS:
     arguments = arguments.map: windows-escape_ it
+  streams := [stdin, stdout, stderr, file-descriptor-3, file-descriptor-4]
+  stdin = descriptor-for-child_ stdin 0
+  stdout = descriptor-for-child_ stdout 1
+  stderr = descriptor-for-child_ stderr 2
   result := List 4
   flat-environment := environment ? (Array_ environment.size * 2) : null
   index := 0
@@ -581,7 +589,23 @@ fork_ use-path stdin stdout stderr command arguments -> List
       if command.size > 0 and command[0] != '/':
         clarification = use-path ? " using \$PATH" : " not using path"
       throw "Error trying to run '$command'$clarification: $exception"
+  // Starting the program closed the descriptors that were given to the child.
+  // Make sure that closing one of the files doesn't close an unrelated descriptor.
+  streams.do: if it is file.OpenFile_ and not standard-pipes_.contains it: it.fd_ = null
   return result
+
+/**
+Returns the descriptor that must be given to the fork primitive, so that the
+  child process uses $stream as its standard stream number $fd.
+The $stream can also already be a descriptor.
+*/
+descriptor-for-child_ stream fd/int -> any:
+  if stream is not Stream: return stream
+  if identical stream standard-pipes_[fd]: return PIPE-INHERITED
+  // The descriptor is closed when the program starts. This process still needs its
+  // standard streams.
+  if standard-pipes_.contains stream: throw "INVALID_ARGUMENT"
+  return (stream as Stream).fd_
 
 windows-escape_ path/string -> string:
   if (path.index-of " ") < 0
